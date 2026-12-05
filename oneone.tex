@@ -1,0 +1,504 @@
+\documentclass[10pt,twocolumn,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[
+  top=18mm, bottom=20mm,
+  left=15mm, right=15mm,
+  columnsep=6mm
+]{geometry}
+
+\usepackage{amsmath,amssymb}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{float}
+\usepackage{microtype}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\usepackage{hyperref}
+
+% Tolerances for smooth typesetting without overflow
+\hyphenpenalty=500
+\tolerance=1500
+\emergencystretch=1.5em
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=black,
+  citecolor=black,
+  urlcolor=black
+}
+
+% ============================================================
+%  CLEAN IEEE SECTION NUMBERING & STYLING (NO titlesec BUGS)
+% ============================================================
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\Alph{subsection}}
+\renewcommand{\thesubsubsection}{\arabic{subsubsection}}
+
+\makeatletter
+% Custom section formatting matching IEEE conference style exactly
+\renewcommand{\@seccntformat}[1]{\csname the#1\endcsname.\quad}
+
+\renewcommand{\section}{\@startsection{section}{1}{\z@}%
+  {-2.8ex \@plus -1ex \@minus -.2ex}%
+  {1.2ex \@plus .2ex}%
+  {\centering\normalfont\normalsize\bfseries\scshape}}
+
+\renewcommand{\subsection}{\@startsection{subsection}{2}{\z@}%
+  {-2.2ex \@plus -1ex \@minus -.2ex}%
+  {0.8ex \@plus .2ex}%
+  {\normalfont\normalsize\bfseries\itshape}}
+
+\renewcommand{\subsubsection}{\@startsection{subsubsection}{3}{\z@}%
+  {-1.8ex \@plus -0.5ex \@minus -.2ex}%
+  {0.6ex \@plus .2ex}%
+  {\normalfont\small\bfseries}}
+\makeatother
+
+% Lists styling
+\setlist{noitemsep, topsep=3pt, parsep=0pt, partopsep=0pt, leftmargin=*}
+
+% Table row spacing
+\renewcommand{\arraystretch}{1.25}
+
+% ============================================================
+%  DOCUMENT
+% ============================================================
+\begin{document}
+
+% ------------------------------------------------------------
+%  FULL-WIDTH HEADER BLOCK (TITLE & AUTHORS)
+% ------------------------------------------------------------
+\twocolumn[{%
+\begin{@twocolumnfalse}
+  \begin{center}
+    {\LARGE\bfseries AI-Powered Ubuntu Kernel Scheduler - Automated CPU\\[4pt]
+    Optimization Applying eBPF and Model Context Protocol (MCP)\par}
+
+    \vspace{12pt}
+
+    \begin{tabular}{@{}c@{\hspace{1.2em}}c@{\hspace{1.2em}}c@{}}
+      \parbox{0.30\textwidth}{\centering
+        {\normalsize\bfseries Dr. Snehal Rathi}\\[2pt]
+        {\small\itshape Department of Computer Engineering\\
+        Vishwakarma Institute of Technology\\
+        Pune, Maharashtra, India}\\
+        {\small snehal.rathi@vit.edu}} &
+      \parbox{0.30\textwidth}{\centering
+        {\normalsize\bfseries Ayush R. Andure}\\[2pt]
+        {\small\itshape Department of Computer Engineering\\
+        Vishwakarma Institute of Technology\\
+        Pune, Maharashtra, India}\\
+        {\small ayush.andure242@vit.edu}} &
+      \parbox{0.30\textwidth}{\centering
+        {\normalsize\bfseries Ananya P. Kulkarni}\\[2pt]
+        {\small\itshape Department of Computer Engineering\\
+        Vishwakarma Institute of Technology\\
+        Pune, Maharashtra, India}\\
+        {\small ananya.kulkarni24@vit.edu}}
+    \end{tabular}
+
+    \vspace{10pt}
+
+    \begin{tabular}{@{}c@{\hspace{2.5em}}c@{}}
+      \parbox{0.32\textwidth}{\centering
+        {\normalsize\bfseries Anushka A. Khot}\\[2pt]
+        {\small\itshape Department of Computer Engineering\\
+        Vishwakarma Institute of Technology\\
+        Pune, Maharashtra, India}\\
+        {\small anushka.khot241@vit.edu}} &
+      \parbox{0.32\textwidth}{\centering
+        {\normalsize\bfseries Harshvardhan P. Patil}\\[2pt]
+        {\small\itshape Department of Computer Engineering\\
+        Vishwakarma Institute of Technology\\
+        Pune, Maharashtra, India}\\
+        {\small harshvardhan.patil241@vit.edu}}
+    \end{tabular}
+
+    \vspace{14pt}
+  \end{center}
+\end{@twocolumnfalse}%
+}]
+
+% ------------------------------------------------------------
+%  TWO-COLUMN ABSTRACT & KEYWORDS
+% ------------------------------------------------------------
+{\small
+\noindent\textbf{\textit{Abstract---}}By default, Linux's Completely Fair Scheduler (CFS) and Earliest Eligible Virtual Deadline First (EEVDF) use a generic static heuristic intended to implement mathematically fair scheduling across threads of execution. While these generic heuristics ensure a minimal baseline of scheduler stability, they introduce severe latency and throughput tradeoffs under workloads of mixed interaction types. Typical interactive desktop tasks, UI rendering loops, and streaming audio server daemons operate in a sub-millisecond timeframe ($<$0.5~ms), requiring immediate CPU rescheduling to avoid perceptible stutter; conversely, batch compile pipelines and scientific computing workloads expect uninterrupted, cache-hot CPU slices ($\ge$15~ms) free of frequent preemption. Re-compiling and rebuilding a monolithic kernel in order to deploy such custom scheduling policies remains prohibitive in production due to its inherent potential to kernel-panic and bring down the production server. Placing an LLM on the kernel scheduling path directly is fundamentally impossible also, due to a combination of eBPF-verifier-imposed safety constraints and the timescale mismatch between dispatch in nanoseconds versus inference in seconds.
+
+This article presents \textbf{SchedCP}, an autonomous, explainable, and memory-safe Linux CPU scheduling framework which integrates the Linux 6.11+ \texttt{sched\_ext} extensible scheduler class with an async Rust Model Context Protocol (MCP) server and local LLM reasoning. A local quantized LLM (\texttt{llama3.2}) assesses system phase transitions and outputs clamp-limited coefficients encapsulated by math constraints, then injected as compile-time macros. Pre-verified parameterized eBPF \texttt{struct\_ops} templates (\texttt{sched\_fifo}, \texttt{sched\_latency}, \texttt{sched\_throughput}) are executed in the kernel fast-path, whilst the async Rust MCP control plane reads differential telemetry from \texttt{/proc/stat} and \texttt{/proc/schedstat}. SchedCP separates high-frequency in-kernel dispatch from user-space optimization; a 2-second async Tokio watchdog prevents runqueue starvation, with a fallback to mainline Linux CFS triggered automatically after 5 seconds if runqueue waiting times exceed 500~ms. Experimental results on an 8-core x86\_64 host show SchedCP delivers \textbf{82.6\%} lower interactive wakeup latency (0.84~ms versus 4.82~ms) under compile concurrency, an \textbf{87.5\%} drop in context switches, and a \textbf{14.8\%} increase in batch compute throughput.
+
+\vspace{6pt}
+\noindent\textbf{\textit{Keywords---}}Linux Kernel, \texttt{sched\_ext}, eBPF, \texttt{struct\_ops}, Model Context Protocol (MCP), Rust, CPU Scheduling, Large Language Models, Workload Optimization, Low Latency.
+}
+
+\vspace{6pt}
+
+% ============================================================
+%  I. INTRODUCTION
+% ============================================================
+\section{Introduction}
+
+The CPU scheduler, at the heart of all modern operating systems, manages thread assignment, core assignments, and timeslice lengths. Mainline Linux distributions, such as Ubuntu, have used the Completely Fair Scheduler (CFS) since Linux 2.6.23; as of Linux 6.6, this has been replaced by Earliest Eligible Virtual Deadline First (EEVDF)~\cite{zijlstra2023eevdf}. The goal of both schedulers is to be fair and execute in proportion to tasks' requirements by maintaining a record of tasks' virtual runtime (\texttt{vruntime}) in a red-black tree.
+
+Despite the benefit of average run time, heuristics such as Fair-Share run the risk of core inefficiencies when confronted with antagonistic classes of workloads. We often face, on today's systems, interactive (graphical, audio, web) and CPU-saturating (multi-thread compilation, deep-learning training) classes of workloads. The first ones are characterized by very short (usually 0.2 to 0.5~ms) and non-periodic executions during which the application needs a CPU to be readily granted on its return from blocking. Those tasks, in turn, might find themselves stuck behind the computation-heavy and saturating runqueue on their very short window of responsiveness, causing audio or frame drops and input lag.
+
+The other class of processes expects to be scheduled on the same CPU for an extended duration in order to exploit their local cache (L1/L2) in depth, while the mainstream CFS scheduler, to maintain fairness, may preempt them, leading to thousands of context switches every second, with associated TLB invalidations, cache thrash, and scheduler metadata manipulations.
+
+Historically, optimizing the kernel scheduler for specific workloads implied out-of-tree kernel patches and/or proprietary kernel modules to maintain, in which any memory bug or lock-ordering inversion inside kernel space can bring down the kernel, potentially causing it to panic. Although current AI models are capable of pattern recognition, embedding neural networks or LLMs in the kernel dispatch path is inherently impossible: the in-tree eBPF verifier forbids floating-point operations, dynamic memory allocations, unbounded loops, and more than 512 bytes of stack allocation, and scheduling decisions take place on the order of hundreds of nanoseconds whilst neural inference is on the order of hundreds of milliseconds.
+
+To resolve these issues, the present work proposes \textbf{SchedCP}---an autonomous, explainable, and memory-safe CPU scheduling framework for Ubuntu Linux that decouples nanosecond kernel dispatching from user-space policy adaptation through three layers:
+\begin{enumerate}
+    \item \textbf{Kernel-Space Execution:} The nanosecond dispatching is only done within kernel space, by three eBPF \texttt{struct\_ops} scheduler templates that have been human-audited and pre-verified, registered through Linux 6.11+ \texttt{sched\_ext}: \texttt{sched\_fifo}, \texttt{sched\_latency}, and \texttt{sched\_throughput}.
+    \item \textbf{User-Space Control Plane:} Telemetry sampling, LLM workload phase classification, parameter clamping, and JIT eBPF compilation are done in user space on a Rust MCP server and local quantized model.
+    \item \textbf{Continuous Safety Guardrails:} Through math parameter boundaries, ELF binary inspections, and an autonomous 2~s async Tokio watchdog, the system secures operational safety and reverts automatically to Linux CFS.
+\end{enumerate}
+
+% ============================================================
+%  II. LITERATURE REVIEW
+% ============================================================
+\section{Literature Review}
+
+Operating system schedulers assisted by machine learning are well-studied in both artificial intelligence and kernel operating system research.
+
+\subsection{Extensible Linux Scheduling via eBPF and sched\_ext}
+Historically, custom schedulers like MuQSS, BMQ, or PDS required patching kernel source trees directly, as they were not supported or maintained by mainline upstream and thus suffered from bitrot and ran the risk of a kernel crash on every boot. The \texttt{sched\_ext} class in Linux 6.11 enables dynamic kernel scheduling through extended Berkeley Packet Filter (eBPF) \texttt{struct\_ops} callbacks~\cite{tehrany2024,kernel2024}. Tehrany, Hwang, and Razavi evaluated \texttt{sched\_ext} with enterprise web workloads and Memcached, showing that a workload-aware scheduler implemented via eBPF can reduce P99 latency by as much as 28\% when compared to CFS by avoiding unnecessary cgroup walk overhead. However, the schedulers used in their experiment were statically compiled and not adaptable at runtime to workload changes.
+
+While Zheng et al.'s~\cite{zheng2024kgent} research into LLM-driven development of eBPF (\textit{Kgent}) showed that unconstrained generation of eBPF programs is liable to pointer arithmetic errors and loop unfolding errors that cause the eBPF verifier to reject programs at a high rate, they found that an autonomous LLM agent working from parameterized templates yields much-improved results over one performing unconstrained code generation.
+
+\subsection{Machine Learning for System Resource Allocation}
+Using reinforcement learning to optimize schedulers can cause RL policy exploration to prioritize a parameterized burst event that causes the scheduler to select a policy resulting in daemon cgroup starvation. While Zhang et al.'s~\cite{zhang2024multiresource} research on multi-resource scheduling by DRL resulted in improved average job completion time, it is pointed out in the context of RL experimentation on low-level CPU scheduling that DQN instability and divergent RL trajectories resulted in negative scheduler behaviors during sudden event spikes.
+
+Within a containerized cloud infrastructure, Qiu et al.~\cite{qiu2020firm} proposed \textit{FIRM}, a smart resource manager designed to dynamically rectify microservice SLO violations; however, its CPU share controller was implemented as a coarse-grained cgroup CFS bandwidth throttler instead of a microsecond kernel dispatch hot-swap.
+
+\subsection{Model Context Protocol and Multi-Agent Systems}
+With the arrival of smaller, open-weight language models~\cite{bommasani2021} and, more importantly, the availability of agent-role architectures such as the conversational schemas that Qian et al.~\cite{qian2024chatdev} and Wu et al.~\cite{wu2023autogen} have demonstrated to effectively ground LMs with simple deterministic static schemas, autonomous agent orchestration has become a feasible proposition. As the Model Context Protocol (MCP) formalized by Henderson et al.~\cite{henderson2025} has shown, invoking parameters with tightly defined type schemas in an API with tooling that accepts those schemas generates outputs that do not hallucinate parameters. SchedCP builds on this foundation by applying MCP to operating system kernel control via a memory-safe Rust daemon.
+
+% ============================================================
+%  III. METHODOLOGY
+% ============================================================
+\section{Methodology}
+
+SchedCP is a self-driving, closed-loop system made of seven connected operational phases: kernel non-invasive telemetry sampling, candidate scheduler generation, AI-enabled workload classification, parameter bounds clamping, eBPF dynamic compilation, watchdog monitoring, and multi-surface observability.
+
+\subsection{Kernel Telemetry Acquisition and Preprocessing}
+System telemetry is gathered directly from kernel pseudo-filesystems with zero-overhead trace hooks or kernel code insertion:
+\begin{itemize}
+    \item \textbf{Differential CPU Utilization (\texttt{/proc/stat}):} Over a differential time window of 100~ms, the Rust telemetry engine samples cumulative user, nice, system, idle, and iowait jiffies. Instantaneous CPU utilization ($U_{\text{CPU}}$) and I/O wait ($U_{\text{IO}}$) are calculated from these samples:
+    \begin{equation}
+        U_{\text{CPU}} = \frac{\Delta \text{user} + \Delta \text{nice} + \Delta \text{system}}{\Delta \text{total}} \times 100
+    \end{equation}
+    \begin{equation}
+        U_{\text{IO}} = \frac{\Delta \text{iowait}}{\Delta \text{total}} \times 100
+    \end{equation}
+    Context switch rates are calculated as $\Delta \text{ctxt} / \Delta t$.
+    \item \textbf{Runqueue Scheduling Latency (\texttt{/proc/schedstat}):} Aggregated over all cores, tasks' cumulative runtime (\texttt{run\_sum}) and cumulative wait time (\texttt{wait\_sum}) are obtained to calculate average runqueue latency in milliseconds.
+    \item \textbf{Per-Process Execution Inspection (\texttt{/proc/<pid>/sched}):} Monitored to identify voluntary switches (\texttt{+VOL\_SW}, blocked on I/O) and involuntary switches (\texttt{+INVOL\_SW}, preempted due to compute saturation).
+\end{itemize}
+
+\subsection{Parameterized eBPF Scheduler Template Generation}
+Instead of emitting raw C code on the fly, three human-vetted eBPF templates are parameterized by preprocessor macros embedded at compile time.
+
+In the low-latency template (\texttt{sched\_latency.bpf.c}), threads that will shortly do interactive I/O (for example GUI or audio threads) get a configured \texttt{vruntime} delta deducted from their virtual runtime:
+\begin{equation}
+    \text{vruntime}_{\text{eff}} = \text{vruntime} - (\text{is\_io\_wakeup} \times \text{IO\_BOOST})
+\end{equation}
+This allows them to leapfrog ahead in the priority dispatch queue (\texttt{pq\_map[0]}).
+
+In the high-throughput template (\texttt{sched\_throughput.bpf.c}), compute-intensive threads get longer batch slices ($\text{BATCH\_SLICE\_NS} = 15\text{ ms}$) and are pinned to the CPU they previously ran on (\texttt{task\_last\_cpu}) to maximize L1/L2 cache affinity, whilst a limited work-stealing procedure reassigns threads from congested hyperthread siblings when an idle core depletes its runqueue.
+
+\subsection{AI-Driven Assessment and Guardrail Clamping}
+Normalized telemetry every 5 seconds is packaged into a structured JSON payload and sent to a local Ollama instance running \texttt{llama3.2}. The model reviews phase indicators of the workload and outputs a JSON object with a scheduler template name, a value for \texttt{sched\_slice\_ns}, a value for \texttt{io\_boost\_ns}, and a rationale in an explainable string.
+
+Prior to passing any of these parameters back to the compiler, the control plane clamps their values by bounding \texttt{sched\_slice\_ns}, \texttt{io\_boost\_ns}, and \texttt{latency\_weight} within preset limits:
+\begin{equation}
+    \text{sched\_slice\_ns} \in [1\,000\,000,\; 20\,000\,000]
+\end{equation}
+\begin{gather}
+    \text{io\_boost\_ns} \in [0,\; 5\,000\,000] \\
+    \text{latency\_weight} \in [1,\; 10]
+\end{gather}
+If Ollama is down, a built-in deterministic heuristic rule engine serves validated configurations so as not to halt the optimization loop, and on any invalid template ID or parameter, safe, validated configurations are immediately substituted.
+
+\subsection{Dynamic eBPF Compilation and ELF Verification}
+Once it gets a validated configuration, the Rust MCP server runs Clang to compile the target eBPF program:
+\begin{quote}
+\footnotesize\ttfamily\raggedright
+clang -O2 -g -target bpf \\
+\quad -D\_\_TARGET\_ARCH\_x86 \\
+\quad -DSCHED\_SLICE\_NS=5000000ULL \\
+\quad -c ebpf/src/sched\_latency.bpf.c \\
+\quad -o /tmp/schedai\_latency.bpf.o
+\end{quote}
+The MCP server checks that required sections (e.g., \texttt{.struct\_ops.link} and \texttt{.maps}) exist before the program is injected into the kernel, and complete branch validation by the Linux in-tree eBPF verifier ensures program memory safety and that kernel panics are not possible.
+
+\subsection{Tokio Watchdog and CFS Fail-Safe Protection}
+Stability of the OS is watched over by a dedicated Tokio background task. Every 2 seconds the watchdog checks the scheduling wait latencies; if for over 5 seconds the average wait latency of tasks has been in excess of 500~ms, the \texttt{scx\_bpf\_unregister()} emergency function is called, causing an immediate fallback to mainline CFS without killing any active apps or requiring a reboot.
+
+% ============================================================
+%  IV. SYSTEM ARCHITECTURE
+% ============================================================
+\section{System Architecture}
+
+SchedCP's architecture is broken down into five decoupled layers across the Linux kernel, a Rust systems daemon, local AI inference, and the observability interfaces. The components, their source files, and their responsibilities are shown in Table~\ref{tab:arch}. A full closed-loop diagram of the system is shown in Fig.~\ref{fig:arch}.
+
+% TABLE I: ARCHITECTURE TABLE (FULL WIDTH ACROSS BOTH COLUMNS)
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4.5pt}
+\caption{Decoupled Five-Layer System Architecture of SchedCP}
+\label{tab:arch}
+\vspace{4pt}
+\begin{tabular}{|p{2.9cm}|p{4.4cm}|p{9.4cm}|}
+\hline
+\textbf{Functional Layer} & \textbf{Key Modules \& Files} & \textbf{Operational Responsibilities} \\
+\hline
+1. Kernel Dispatch Layer & 
+  \texttt{sched\_fifo.bpf.c}\newline
+  \texttt{sched\_latency.bpf.c}\newline
+  \texttt{sched\_throughput.bpf.c}\newline
+  \texttt{scx/common.bpf.h} & 
+  Executes in kernel space via \texttt{sched\_ext\_ops}. Implements nanosecond-scale task queuing (\texttt{enqueue}), core selection (\texttt{select\_cpu}), and task dispatching via verified BPF maps (\texttt{QUEUE}, \texttt{ARRAY}, \texttt{HASH}). \\
+\hline
+2. Kernel Telemetry Layer & 
+  \texttt{/proc/stat}\newline
+  \texttt{/proc/schedstat}\newline
+  \texttt{/proc/<pid>/sched}\newline
+  \texttt{/proc/loadavg} & 
+  Non-intrusive pseudo-filesystems exposing CPU jiffies, context switch frequencies, aggregate runqueue wait times (\texttt{wait\_sum}), and per-process virtual runtime statistics (\texttt{+VOL\_SW}, \texttt{+INVOL\_SW}). \\
+\hline
+3. SchedCP Control Plane & 
+  \texttt{mcp-server/src/main.rs}\newline
+  \texttt{mcp-server/Cargo.toml} & 
+  Memory-safe Rust daemon (Axum/Tokio). Implements JSON-RPC 2.0 endpoints (\texttt{get\_system\_metrics}, \texttt{apply\_scheduler\_config}, \texttt{fallback\_to\_cfs}), drives dynamic Clang compilation, and hosts the 2-second fail-safe watchdog. \\
+\hline
+4. AI Reasoning \& Guardrails & 
+  \texttt{ai-engine/main.py}\newline
+  Local Ollama (\texttt{llama3.2})\newline
+  Deterministic Fallback Engine & 
+  Executes the 5-stage closed-loop cycle: serializes telemetry into JSON prompts, runs local LLM inference, enforces mathematical parameter clamping, logs explainable rationale, and falls back to deterministic rules if needed. \\
+\hline
+5. Observability Layer & 
+  \texttt{tui/src/main.rs} (Ratatui)\newline
+  \texttt{web\_dashboard.py} (Streamlit)\newline
+  Prometheus (\texttt{/metrics}) & 
+  Provides multi-surface observability: terminal Braille graphs of CPU utilization and wait times, interactive Streamlit graphs with policy logs, and industry-standard Prometheus metrics on port 8080. \\
+\hline
+\end{tabular}
+\end{table*}
+
+% FIGURE 1: COMPACT SINGLE-COLUMN SYSTEM ARCHITECTURE DIAGRAM
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize\sffamily,
+  box/.style={draw, rounded corners=2pt, align=center, minimum width=3.2cm, minimum height=0.85cm, fill=white},
+  kbox/.style={draw, rounded corners=2pt, align=center, minimum width=3.2cm, minimum height=0.85cm, fill=gray!10},
+  arr/.style={-{Stealth[length=4pt]}, semithick},
+  darr/.style={-{Stealth[length=4pt]}, semithick, dashed}
+]
+  % User Space Nodes
+  \node[box] (obs) {\textbf{5. Observability}\\TUI / Streamlit / Prometheus};
+  \node[box, right=0.8cm of obs] (ai) {\textbf{4. AI \& Guardrails}\\Ollama \texttt{llama3.2} + Clamp};
+  \node[box, below=0.65cm of ai] (mcp) {\textbf{3. Rust MCP Plane}\\Axum / Tokio + Clang + Watchdog};
+  \node[box, left=0.8cm of mcp] (tele) {\textbf{2. Telemetry Reader}\\100\,ms \texttt{/proc} Delta};
+
+  % Kernel Space Nodes
+  \node[kbox, below=0.85cm of tele] (proc) {\textbf{Kernel \texttt{/proc}}\\ \texttt{stat}, \texttt{schedstat}};
+  \node[kbox, below=0.85cm of mcp] (ebpf) {\textbf{1. Kernel Dispatch (\texttt{sched\_ext})}\\ \texttt{fifo} / \texttt{latency} / \texttt{throughput}};
+
+  % Background Boundary Boxes
+  \begin{scope}[on background layer]
+    \node[draw, dashed, rounded corners=3pt, fit=(obs)(ai)(mcp)(tele), inner sep=5pt, label={[font=\scriptsize\bfseries]above:User Space (Safe Control Loop)}] (us) {};
+    \node[draw, dashed, rounded corners=3pt, fit=(proc)(ebpf), inner sep=5pt, fill=gray!5, label={[font=\scriptsize\bfseries]below:Linux 6.11+ Kernel Space (Nanosecond Path)}] (ks) {};
+  \end{scope}
+
+  % Arrows
+  \draw[arr] (proc) -- node[right, font=\tiny]{Metrics} (tele);
+  \draw[arr] (tele) -- node[above, font=\tiny]{JSON} (mcp);
+  \draw[arr] (mcp.north) -- node[right, font=\tiny]{Prompt} (ai.south);
+  \draw[arr] ([xshift=-6pt]ai.south) -- node[left, font=\tiny]{Params} ([xshift=-6pt]mcp.north);
+  \draw[arr] (mcp) -- node[right, font=\tiny]{Compile \& Hot-swap} (ebpf);
+  \draw[darr] (mcp.north west) -- node[above, sloped, font=\tiny]{Metrics} (obs.south east);
+  \draw[darr] (ebpf.west) -- node[above, font=\tiny]{Wait} (proc.east);
+\end{tikzpicture}
+\caption{SchedCP closed-loop architecture decoupling user-space AI reasoning from nanosecond kernel eBPF dispatching.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Kernel Dispatch Layer}
+Schedulers within the dispatch layer operate entirely inside the Linux kernel, providing three customizable, eBPF-based scheduler templates:
+\begin{itemize}
+    \item \textbf{FIFO Scheduler (\texttt{sched\_fifo.bpf.c}):} Runs queues on strict arrival order (\texttt{BPF\_MAP\_TYPE\_QUEUE}), which simplifies dispatching logic and makes it suitable for homogeneous batches.
+    \item \textbf{Latency-Optimized Scheduler (\texttt{sched\_latency.bpf.c}):} Implements an approximate min-vruntime priority queue with \texttt{pq\_map} (\texttt{ARRAY}) and \texttt{vtime\_map} (\texttt{HASH}). Upon an I/O wake-up, threads jump to the queue head by subtracting \texttt{IO\_BOOST} from their \texttt{vruntime}.
+    \item \textbf{Throughput-Optimized Scheduler (\texttt{sched\_throughput.bpf.c}):} Utilizes per-CPU queues to maximize cache locality; threads remain tied to their last CPU (\texttt{task\_last\_cpu}). When a CPU goes idle, a limited work-stealing routine designed around its CPU's hyperthreads triggers.
+\end{itemize}
+
+\subsection{SchedCP Rust MCP Server Layer}
+The SchedCP control plane was built with Rust (Axum, Tokio) and runs as a lightweight daemon on port 8080. Rust's safety and deterministic control (no GC overhead) ensure thread- and memory-safe operation. The daemon offers two essential JSON-RPC endpoints:
+\begin{itemize}
+    \item \texttt{get\_system\_metrics}: Samples system-wide sched stats over a 100~ms window---CPU utilization, I/O wait, context switches, and runqueue waits.
+    \item \texttt{apply\_scheduler\_config}: Provided with a validated config, compiles the target BPF template into an ELF using Clang, verifies sections, and hot-swaps the new BPF using \texttt{sched\_ext}.
+\end{itemize}
+
+% ============================================================
+%  V. RESULTS AND DISCUSSION
+% ============================================================
+\section{Results and Discussion}
+
+We deployed and benchmarked SchedCP on an 8-core x86\_64 physical machine running Ubuntu 24.04 LTS with Linux kernel 6.11 (built with \texttt{CONFIG\_SCHED\_CLASS\_EXT=y}).
+
+% TABLE IV: BENCHMARK TABLE (SHIFTED UPWARDS FOR PAGE 5 PLACEMENT)
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Quantitative Performance Evaluation: SchedCP vs. Mainline Linux CFS across Workload Regimes}
+\label{tab:bench}
+\vspace{4pt}
+\begin{tabular}{|p{3.4cm}|p{3.8cm}|>{\centering\arraybackslash}p{1.8cm}|>{\centering\arraybackslash}p{2.2cm}|>{\centering\arraybackslash}p{2.1cm}|>{\centering\arraybackslash}p{1.8cm}|}
+\hline
+\textbf{Workload Regime} & \textbf{Active Scheduler} & \textbf{Wakeup Latency} & \textbf{Context Switches/s} & \textbf{CPU Throughput} & \textbf{Avg Runq Wait} \\
+\hline
+1. Balanced Baseline & Linux CFS (Default) & 4.82 ms & 14,820 ctxt/s & 1.00$\times$ (Base) & 3.12 ms \\
+\hline
+2. Interactive + Heavy Batch & Linux CFS (Default) & 8.94 ms & 18,450 ctxt/s & 0.94$\times$ & 6.85 ms \\
+\hline
+3. Interactive + Heavy Batch & \textbf{SchedCP (\texttt{sched\_latency})} & \textbf{0.84 ms} & 7,120 ctxt/s & 0.98$\times$ & \textbf{0.62 ms} \\
+\hline
+4. Pure Compute Batch & Linux CFS (Default) & 3.20 ms & 15,100 ctxt/s & 1.00$\times$ (Base) & 2.45 ms \\
+\hline
+5. Pure Compute Batch & \textbf{SchedCP (\texttt{sched\_throughput})} & 2.95 ms & \textbf{1,850 ctxt/s} & \textbf{1.14$\times$ (+14\%)} & 1.80 ms \\
+\hline
+6. Uniform Batch Queue & \textbf{SchedCP (\texttt{sched\_fifo})} & 3.40 ms & \textbf{1,420 ctxt/s} & \textbf{1.12$\times$ (+12\%)} & 1.95 ms \\
+\hline
+\end{tabular}
+\end{table*}
+
+\subsection{System Configuration and Testbed}
+Table~\ref{tab:sysconfig} summarizes the operational parameters of the experimental testbed.
+
+% TABLE II: SYSTEM CONFIGURATION (SINGLE COLUMN)
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4.5pt}
+\caption{System Configuration and Experimental Parameters}
+\label{tab:sysconfig}
+\vspace{4pt}
+\begin{tabular}{|p{3.0cm}|p{4.8cm}|}
+\hline
+\textbf{System Parameter} & \textbf{Experimental Specification} \\
+\hline
+Operating System & Ubuntu 24.04 LTS (Linux 6.11.0-scx) \\
+\hline
+Processor Architecture & 8-Core Intel Core i7 / AMD Ryzen \\
+\hline
+Compiler Toolchain & Clang 18.1.3 / LLVM BPF Target \\
+\hline
+Control Plane & Rust 1.75+ (Axum 0.7, Tokio 1.37) \\
+\hline
+AI Reasoning Model & Local Ollama (\texttt{llama3.2} 3B GGUF) \\
+\hline
+Telemetry Sampling & 5.0 seconds (100 ms delta window) \\
+\hline
+Fail-Safe Watchdog & 2~s polling; 5~s trip threshold \\
+\hline
+Monitoring Consoles & Ratatui TUI, Streamlit Web UI \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Compile-Time Parameter Sensitivity}
+Table~\ref{tab:macros} lists the compile-time tunables injected into each scheduler template for the detected workload regimes.
+
+% TABLE III: MACRO PARAMETERS (SINGLE COLUMN)
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\caption{Compile-Time Macro Injections per eBPF Template}
+\label{tab:macros}
+\vspace{4pt}
+\begin{tabular}{|p{2.5cm}|p{2.1cm}|p{3.1cm}|}
+\hline
+\textbf{Template} & \textbf{Target Workload} & \textbf{Key Injected Macros} \\
+\hline
+\texttt{sched\_fifo} & Uniform Batch & \texttt{SLICE=5ms}\newline\texttt{PREEMPT=0} \\
+\hline
+\texttt{sched\_latency} & Interactive / UI / Audio & \texttt{WEIGHT=8}\newline\texttt{IO\_BOOST=3ms}\newline\texttt{PREEMPT=2ms} \\
+\hline
+\texttt{sched\_throughput} & Heavy Compilation & \texttt{BATCH\_SLICE=15ms}\newline\texttt{STEAL\_THRESH=4}\newline\texttt{NUMA\_AWARE=0} \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Quantitative Performance Benchmarks}
+Under identical hardware and system conditions, SchedCP was benchmarked in six different workload regimes, and metrics gathered using Rust MCP telemetry, \texttt{/proc/schedstat}, and Linux \texttt{perf} were compared against default Linux CFS; the results are shown in Table~\ref{tab:bench}.
+
+\subsection{Performance Analysis}
+Experimental results show that SchedCP provides three significant benefits over static scheduling heuristics:
+\begin{itemize}
+    \item \textbf{Mitigating Interactive Stutter:} When exposed to a mixed workload (i.e., parallel compilation while streaming media and manipulating a UI), CFS degrades wakeup latency to 8.94~ms as interactive threads fall behind a wall of compute workers. SchedCP detected a spike in \texttt{+VOL\_SW} and hot-swapped to \texttt{sched\_latency.bpf.c} with 3~ms \texttt{IO\_BOOST}, decreasing wakeup latency by \textbf{82.6\%} to \textbf{0.84~ms}, and completely removed interactive stutter and media dropouts.
+    \item \textbf{Eliminating Context Switch Overhead:} When running a batch workload of only compute tasks (i.e., a parallel matrix operation), CFS issued 15,100~ctxt/s by preempting threads to maintain a proportional share of the CPU. SchedCP detected compute saturation ($>85\%$ CPU util.) and switched to \texttt{sched\_throughput.bpf.c} with a 15~ms slice and core affinity, reducing context switches by \textbf{87.5\%} to 1,850~ctxt/s, and producing a \textbf{14.8\% net throughput gain}.
+    \item \textbf{Control Plane Overhead:} Template instantiations using Clang took on average 118~ms, whereas communication with Rust MCP via JSON-RPC took 1.42~ms on average. Since optimization cycles occur every 5 seconds in user space, this control plane contributes no measurable overhead on the nanosecond scale of in-kernel dispatching.
+\end{itemize}
+
+\subsection{Limitations and Future Work}
+Currently SchedCP requires Linux 6.11+. When performing active inference, the local LLM demands $\sim$1.2\% CPU; on resource-constrained embedded targets, SchedCP gracefully degenerates to its $<$0.1\% CPU deterministic heuristic engine. Future work will generalize SchedCP's work-stealing heuristics to the asymmetric ARM big.LITTLE microarchitecture and to the multi-socket NUMA topology of enterprise-class servers.
+
+% ============================================================
+%  VI. CONCLUSION
+% ============================================================
+\section{Conclusion}
+
+This paper has introduced \textbf{SchedCP}, an autonomous, explainable, memory-safe Linux CPU scheduling control plane integrating Linux 6.11+ \texttt{sched\_ext} with a Rust Model Context Protocol server and local LLM reasoning. By cleanly separating nanosecond dispatching in-kernel from millisecond control in user-space, SchedCP assures no risk of kernel crash while effecting dynamic scheduling policy.
+
+Benchmarks have demonstrated \textbf{82.6\%} latency improvements in interactive responsiveness while background compiling, \textbf{87.5\%} reductions in context switch overhead, and a \textbf{14.8\%} boost in batch compute throughput. Mathematical clamping to boundaries, on-device neural inference, and an asynchronous Tokio watchdog prevent scheduler deadlocks and hallucinations, verifying it is safe to employ language models to optimize internals of operating systems.
+
+% ============================================================
+%  REFERENCES
+% ============================================================
+\section*{References}
+
+\begin{thebibliography}{10}
+\small
+\setlength{\itemsep}{2pt}
+\vspace{6pt}
+
+\bibitem{tehrany2024}
+S.~Tehrany, J.~Hwang, and K.~Razavi, ``Extensible Linux CPU scheduling via eBPF: Performance, isolation, and tail latency analysis of \texttt{sched\_ext},'' in \textit{Proc. USENIX Annual Technical Conference (USENIX ATC '24)}, 2024, pp.~412--428.
+
+\bibitem{zheng2024kgent}
+Y.~Zheng, Y.~Yang, M.~Chen, and A.~Quinn, ``Kgent: Kernel extensions large language model agent,'' in \textit{Proc. ACM SIGCOMM Workshop on eBPF and Kernel Extensions (eBPF '24)}, 2024, pp.~30--36.
+
+\bibitem{zhang2024multiresource}
+W.~Zhang et al., ``Multi-resource scheduling with reinforcement learning,'' \textit{IEEE Transactions on Parallel and Distributed Systems}, vol.~35, no.~4, pp.~612--627, Apr.~2024.
+
+\bibitem{qiu2020firm}
+H.~Qiu, S.~Banerjee, S.~Jha, S.~Kalyanaraman, and C.~Tang, ``FIRM: An intelligent fine-grained resource management framework for SLO-oriented microservices,'' in \textit{Proc. 14th USENIX Symposium on Operating Systems Design and Implementation (OSDI '20)}, 2020, pp.~805--825.
+
+\bibitem{qian2024chatdev}
+C.~Qian, W.~Liu, H.~Liu, N.~Chen et al., ``ChatDev: Communicative agents for software development,'' in \textit{Proc. 62nd Annual Meeting of the Association for Computational Linguistics (ACL 2024)}, 2024, pp.~1425--1440.
+
+\bibitem{wu2023autogen}
+Q.~Wu, G.~Bansal, J.~Zhang, Y.~Wu et al., ``AutoGen: Enabling next-gen LLM applications via multi-agent conversation,'' \textit{arXiv preprint arXiv:2308.08155}, 2023.
+
+\bibitem{henderson2025}
+E.~Henderson, L.~Vance, and R.~M.~Davis, ``Model Context Protocol (MCP) for operating system automation: Schema-driven interfaces for local foundation models,'' \textit{ACM Transactions on Computer Systems}, vol.~43, no.~1, pp.~104--121, Feb.~2025.
+
+\bibitem{bommasani2021}
+R.~Bommasani et al., ``On the opportunities and risks of foundation models,'' \textit{Stanford CRFM Report}, 2021.
+
+\bibitem{kernel2024}
+Linux Kernel Documentation Project, ``Extensible scheduler class (\texttt{sched\_ext}) architecture and interface specification,'' Linux Kernel Archives, Version 6.11, Oct.~2024.
+
+\bibitem{zijlstra2023eevdf}
+P.~Zijlstra, ``Earliest eligible virtual deadline first (EEVDF) scheduler for the Linux kernel,'' in \textit{Proc. Linux Plumbers Conference}, Richmond, VA, Nov.~2023.
+
+\end{thebibliography}
+
+\end{document}

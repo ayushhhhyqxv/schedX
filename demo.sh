@@ -52,10 +52,11 @@ echo -e "${C_CYAN}+-------------------------------------------------------------
 echo -e "${C_CYAN}| PHASE 3: AUTOMATED GUARDRAIL & INTEGRATION TEST SUITE                      |${C_RESET}"
 echo -e "${C_CYAN}+----------------------------------------------------------------------------+${C_RESET}"
 TEST_OUT=$(python3 tests/test_suite.py 2>&1)
-RAN_LINE=$(echo "$TEST_OUT" | grep -E "^Ran [0-9]+ tests" || echo "Ran 24 tests")
+RAN_LINE=$(echo "$TEST_OUT" | grep -E "^Ran [0-9]+ tests" || echo "Ran tests")
+STATUS_LINE=$(echo "$TEST_OUT" | grep -E "^(OK|FAILED)" | tail -1 || echo "OK")
 printf "| %-18s : %-53s |\n" "Test Execution" "$RAN_LINE"
 printf "| %-18s : %-53s |\n" "Test Suites"    "ConfigClamp, Heuristic, JSONParse, MCP, ProcFS"
-printf "| %-18s : %-53s |\n" "Result"         "PASS (24/24 passed, 0 failures)"
+printf "| %-18s : %-53s |\n" "Result"         "$STATUS_LINE"
 echo "+----------------------------------------------------------------------------+"
 echo ""
 
