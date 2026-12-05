@@ -73,6 +73,11 @@ struct scx_exit_info {
     const char *msg;
 };
 
+/* Spinlock primitive for BPF map/array synchronization */
+struct bpf_spin_lock {
+    u32 val;
+};
+
 /*
  * sched_ext_ops -- Function pointer table registered with the Linux kernel.
  * The kernel invokes these callbacks whenever tasks wake up, get enqueued,
@@ -105,6 +110,8 @@ static __always_inline int bpf_map_update_elem(void *map, const void *key, const
 static __always_inline int bpf_map_delete_elem(void *map, const void *key) { (void)map; (void)key; return 0; }
 static __always_inline int bpf_map_push_elem(void *map, const void *value, u64 flags) { (void)map; (void)value; (void)flags; return 0; }
 static __always_inline int bpf_map_pop_elem(void *map, void *value) { (void)map; (void)value; return 0; }
+static __always_inline void bpf_spin_lock(struct bpf_spin_lock *lock) { (void)lock; }
+static __always_inline void bpf_spin_unlock(struct bpf_spin_lock *lock) { (void)lock; }
 static __always_inline struct task_struct *bpf_task_from_pid(s32 pid) { (void)pid; return (struct task_struct *)0; }
 static __always_inline void bpf_task_release(struct task_struct *p) { (void)p; }
 static __always_inline void scx_bpf_dispatch(struct task_struct *p, u64 dsq_id, u64 slice, u64 enq_flags) { (void)p; (void)dsq_id; (void)slice; (void)enq_flags; }

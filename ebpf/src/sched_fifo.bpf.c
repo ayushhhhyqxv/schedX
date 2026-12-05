@@ -87,8 +87,10 @@ void BPF_STRUCT_OPS(fifo_enqueue, struct task_struct *p, u64 enq_flags)
 
 // Called by the kernel to pick the next task to run
 SEC("struct_ops/fifo_dispatch")
-void BPF_STRUCT_OPS(fifo_dispatch, s32 cpu, u64 prev_sum_exec_runtime)
+void BPF_STRUCT_OPS(fifo_dispatch, s32 cpu, struct task_struct *prev)
 {
+    (void)cpu;
+    (void)prev;
     u32 pid;
     u64 now = bpf_ktime_get_ns();
 
@@ -119,14 +121,17 @@ void BPF_STRUCT_OPS(fifo_dispatch, s32 cpu, u64 prev_sum_exec_runtime)
     bpf_task_release(p);
 }
 
-// Called when a task finishes its time slice or is preempted
+// Called when a task becomes runnable (track preemption stats if enabled)
 SEC("struct_ops/fifo_runnable")
 void BPF_STRUCT_OPS(fifo_runnable, struct task_struct *p, u64 enq_flags)
 {
-    // Re-enqueue the task if preemption is enabled
+    (void)p;
+    (void)enq_flags;
 #if SCHED_PREEMPT
-    u32 pid = p->pid;
-    bpf_map_push_elem(&task_queue, &pid, BPF_EXIST);
+    u32 key = 0;
+    struct sched_stats *stats = bpf_map_lookup_elem(&stats_map, &key);
+    if (stats)
+        __sync_fetch_and_add(&stats->preemptions, 1);
 #endif
 }
 
@@ -135,7 +140,19 @@ SEC("struct_ops/fifo_init_task")
 s32 BPF_STRUCT_OPS(fifo_init_task, struct task_struct *p,
                    struct scx_init_task_args *args)
 {
+    (void)p;
+    (void)args;
     return 0;  /* allow all tasks */
+}
+
+// Called when a task exits -- prevent task_meta_map exhaustion
+SEC("struct_ops/fifo_exit_task")
+void BPF_STRUCT_OPS(fifo_exit_task, struct task_struct *p,
+                    struct scx_exit_task_args *args)
+{
+    (void)args;
+    u32 pid = p->pid;
+    bpf_map_delete_elem(&task_meta_map, &pid);
 }
 
 // Exit: called when the scheduler is unloaded
@@ -152,6 +169,7 @@ struct sched_ext_ops fifo_ops = {
     .dispatch       = (void *)fifo_dispatch,
     .runnable       = (void *)fifo_runnable,
     .init_task      = (void *)fifo_init_task,
+    .exit_task      = (void *)fifo_exit_task,
     .exit           = (void *)fifo_exit,
     .timeout_ms     = 5000,   /* watchdog: fallback to CFS after 5s stall */
     .name           = "schedai_fifo",
