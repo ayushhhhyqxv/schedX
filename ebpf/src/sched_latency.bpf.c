@@ -52,12 +52,17 @@ struct {
     __type(value, struct pq_entry);
 } pq_map SEC(".maps");
 
+struct pq_meta {
+    struct bpf_spin_lock lock;
+    u32 size;
+};
+
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __uint(max_entries, 1);
     __type(key, u32);
-    __type(value, u32);   /* pq size */
-} pq_size SEC(".maps");
+    __type(value, struct pq_meta);
+} pq_meta_map SEC(".maps");
 
 // --- Scheduler operations -----------------------------------------------------
 
@@ -88,25 +93,39 @@ void BPF_STRUCT_OPS(lat_enqueue, struct task_struct *p, u64 enq_flags)
         bpf_map_update_elem(&vtime_map, &pid, &new_vt, BPF_ANY);
     }
 
-    // Insert into priority queue
+    // Insert into priority queue under spinlock
     u32 key = 0;
-    u32 *size = bpf_map_lookup_elem(&pq_size, &key);
-    if (size && *size < 4095) {
+    struct pq_meta *meta = bpf_map_lookup_elem(&pq_meta_map, &key);
+    if (!meta) return;
+
+    bpf_spin_lock(&meta->lock);
+    u32 idx = meta->size;
+    if (idx < 4095) {
+        meta->size = idx + 1;
+        bpf_spin_unlock(&meta->lock);
         struct pq_entry entry = { .vruntime = vruntime, .pid = pid };
-        bpf_map_update_elem(&pq_map, size, &entry, BPF_ANY);
-        __sync_fetch_and_add(size, 1);
+        bpf_map_update_elem(&pq_map, &idx, &entry, BPF_ANY);
+    } else {
+        bpf_spin_unlock(&meta->lock);
     }
 }
 
 SEC("struct_ops/lat_dispatch")
-void BPF_STRUCT_OPS(lat_dispatch, s32 cpu, u64 prev_sum_exec_runtime)
+void BPF_STRUCT_OPS(lat_dispatch, s32 cpu, struct task_struct *prev)
 {
-    // Find task with minimum vruntime (linear scan -- OK for <=4096 tasks)
+    (void)cpu;
+    (void)prev;
     u32 key = 0;
-    u32 *size_ptr = bpf_map_lookup_elem(&pq_size, &key);
-    if (!size_ptr || *size_ptr == 0) return;
+    struct pq_meta *meta = bpf_map_lookup_elem(&pq_meta_map, &key);
+    if (!meta) return;
 
-    u32 size = *size_ptr;
+    bpf_spin_lock(&meta->lock);
+    u32 size = meta->size;
+    if (size == 0) {
+        bpf_spin_unlock(&meta->lock);
+        return;
+    }
+
     u64 min_vrt = U64_MAX;
     u32 min_idx = 0;
     u32 min_pid = 0;
@@ -121,15 +140,19 @@ void BPF_STRUCT_OPS(lat_dispatch, s32 cpu, u64 prev_sum_exec_runtime)
         }
     }
 
-    if (min_pid == 0) return;
+    if (min_pid == 0) {
+        bpf_spin_unlock(&meta->lock);
+        return;
+    }
 
-    // Remove from queue (swap with last entry)
+    // Remove from queue (swap with last entry) while holding lock
     u32 last_idx = size - 1;
     struct pq_entry *last = bpf_map_lookup_elem(&pq_map, &last_idx);
     if (last) {
         bpf_map_update_elem(&pq_map, &min_idx, last, BPF_ANY);
-        __sync_fetch_and_add(size_ptr, -1);
+        meta->size = last_idx;
     }
+    bpf_spin_unlock(&meta->lock);
 
     // Dispatch selected task
     struct task_struct *p = bpf_task_from_pid(min_pid);
@@ -161,9 +184,19 @@ s32 BPF_STRUCT_OPS(lat_init_task, struct task_struct *p,
     return 0;
 }
 
+SEC("struct_ops/lat_exit_task")
+void BPF_STRUCT_OPS(lat_exit_task, struct task_struct *p,
+                    struct scx_exit_task_args *args)
+{
+    (void)args;
+    u32 pid = p->pid;
+    bpf_map_delete_elem(&vtime_map, &pid);
+}
+
 SEC("struct_ops/lat_exit")
 void BPF_STRUCT_OPS(lat_exit, struct scx_exit_info *ei)
 {
+    (void)ei;
     bpf_printk("SchedAI Latency scheduler unloaded\n");
 }
 
@@ -172,6 +205,7 @@ struct sched_ext_ops latency_ops = {
     .enqueue    = (void *)lat_enqueue,
     .dispatch   = (void *)lat_dispatch,
     .init_task  = (void *)lat_init_task,
+    .exit_task  = (void *)lat_exit_task,
     .exit       = (void *)lat_exit,
     .timeout_ms = 3000,
     .name       = "schedai_latency",

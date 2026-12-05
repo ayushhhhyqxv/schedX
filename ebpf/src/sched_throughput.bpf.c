@@ -36,6 +36,7 @@
 #define QUEUE_SIZE        1024
 
 struct cpu_queue {
+    struct bpf_spin_lock lock;
     u32  pids[QUEUE_SIZE];
     u32  head;   /* dequeue from head */
     u32  tail;   /* enqueue at tail   */
@@ -76,19 +77,29 @@ struct {
 
 static __always_inline int queue_push(struct cpu_queue *q, u32 pid)
 {
-    if (q->count >= QUEUE_SIZE) return -1;
+    bpf_spin_lock(&q->lock);
+    if (q->count >= QUEUE_SIZE) {
+        bpf_spin_unlock(&q->lock);
+        return -1;
+    }
     q->pids[q->tail % QUEUE_SIZE] = pid;
     q->tail++;
     q->count++;
+    bpf_spin_unlock(&q->lock);
     return 0;
 }
 
 static __always_inline int queue_pop(struct cpu_queue *q, u32 *pid_out)
 {
-    if (q->count == 0) return -1;
+    bpf_spin_lock(&q->lock);
+    if (q->count == 0) {
+        bpf_spin_unlock(&q->lock);
+        return -1;
+    }
     *pid_out = q->pids[q->head % QUEUE_SIZE];
     q->head++;
     q->count--;
+    bpf_spin_unlock(&q->lock);
     return 0;
 }
 
@@ -115,8 +126,9 @@ void BPF_STRUCT_OPS(tp_enqueue, struct task_struct *p, u64 enq_flags)
 }
 
 SEC("struct_ops/tp_dispatch")
-void BPF_STRUCT_OPS(tp_dispatch, s32 cpu, u64 prev_sum_exec_runtime)
+void BPF_STRUCT_OPS(tp_dispatch, s32 cpu, struct task_struct *prev)
 {
+    (void)prev;
     u32 ucpu = (u32)cpu;
     struct cpu_queue *my_q = bpf_map_lookup_elem(&per_cpu_queues, &ucpu);
     if (!my_q) return;
